@@ -4,11 +4,13 @@
  * full license information.
  */
 
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <inttypes.h>
 #include <iostream>
+#include <chrono>
 
 #include "soem/soem.h"
 
@@ -18,12 +20,15 @@ typedef struct OSAL_PACKED
 {
    struct
    {
-      uint32 OutputCounter;
-   } outputs;
+      uint32 InputCounter[32];
+   } inputs;
    struct
    {
-      uint32 InputCounter;
-   } inputs;
+      uint32 OutputCounter[32];
+   } outputs;
+   struct{
+      uint8 email;
+   } email;
 } processdata_t;
 OSAL_PACKED_END
 
@@ -56,7 +61,7 @@ int main (){
    }
    verify_network_configuration(&ctx);
 
-   #define IOMAP_SIZE 100
+   #define IOMAP_SIZE 257*4
    uint8_t IOmap[IOMAP_SIZE] = {};
    int size = 0;
 
@@ -70,16 +75,18 @@ int main (){
       return -1;
    }
 
-   std::cout<< int(ctx.grouplist[0].Obytes) << std::endl;
-   std::cout<< int(ctx.grouplist[0].Ibytes) << std::endl;
-   std::cout<< int(ctx.grouplist[0].mbxstatuslength) << std::endl;
-   std::cout<< int(ctx.grouplist[0].outputsWKC) << std::endl;
-   std::cout<< int(ctx.grouplist[0].inputsWKC) << std::endl;
+   if(size*4 > IOMAP_SIZE){
+      printf("IOmap size bigger than buffer\n");
+      ecx_close(&ctx);
+      return -1;
+   }
 
-   // {
-   //    ecx_close(&ctx);
-   //    return 0;
-   // }
+   std::cout<< "ctx.grouplist[0].Obytes " << int(ctx.grouplist[0].Obytes) << std::endl;
+   std::cout<< "ctx.grouplist[0].Ibytes " << int(ctx.grouplist[0].Ibytes) << std::endl;
+   std::cout<< "ctx.grouplist[0].mbxstatuslength " << int(ctx.grouplist[0].mbxstatuslength) << std::endl;
+   std::cout<< "ctx.grouplist[0].outputsWKC " << int(ctx.grouplist[0].outputsWKC) << std::endl;
+   std::cout<< "ctx.grouplist[0].inputsWKC " << int(ctx.grouplist[0].inputsWKC) << std::endl;
+
 
    std::cout << "IOmap size: " << size << std::endl;
    processdata_t *pd = (processdata_t *)IOmap;
@@ -101,8 +108,7 @@ int main (){
 
    int chk = 200;
    /* wait for all slaves to reach OP state */
-   do
-   {
+   do{
       ecx_send_processdata(&ctx);
       ecx_receive_processdata(&ctx, EC_TIMEOUTRET);
       ecx_statecheck(&ctx, 0, EC_STATE_OPERATIONAL, 50000);
@@ -114,13 +120,17 @@ int main (){
       return -1;
    }
 
-   pd->inputs.InputCounter = 0;
+   // 计算每次循环的时间
+   // ...existing code...
+
    for (;;)
    {
+      auto loop_start = std::chrono::high_resolution_clock::now();
+
       // 休眠1ms
       // 随机数
-      pd->inputs.InputCounter =  rand() % 1000;
-      osal_usleep(1000);
+      pd->inputs.InputCounter[0] =  rand() % 1000;
+      // osal_usleep(1000);
 
       ecx_send_processdata_group(&ctx, 0);
       int wkc = ecx_receive_processdata_group(&ctx, 0, EC_TIMEOUTRET);
@@ -131,19 +141,17 @@ int main (){
       // }
       // else{
       std::cout << "--------------------------------" << std::endl;
-         std::cout<< "Processdata cycle succeeded: " << wkc << std::endl;
-         std::cout << "Outputs: " << pd->outputs.OutputCounter << " | Inputs: " << pd->inputs.InputCounter << std::endl;
-         uint8_t *p = (uint8_t*)&(pd->outputs.OutputCounter);
-         std::cout<< sizeof(pd->outputs.OutputCounter) << std::endl;
-         for(int i=0; i<4; i++){
-            std::cout << std::hex << int(*(p+i)) << " ";
-         }
-         std::cout << std::dec << std::endl;
-         for(int i=0; i<IOMAP_SIZE;i++){
-            std::cout << std::hex << int(*(IOmap + i)) << " ";
-         }
-         std::cout << std::dec << std::endl;
-      // }
+      std::cout<< "Processdata cycle succeeded: " << wkc << std::endl;
+      std::cout << "Outputs: " << pd->outputs.OutputCounter[0] << " | Inputs: " << pd->inputs.InputCounter[0] << std::endl;
+      std::cout << std::dec << std::endl;
+      for(int i=0; i<IOMAP_SIZE;i++){
+         std::cout << std::hex << int(*(IOmap + i)) << " ";
+      }
+      std::cout << std::dec << std::endl;
+
+      auto loop_end = std::chrono::high_resolution_clock::now();
+      auto duration = std::chrono::duration_cast<std::chrono::microseconds>(loop_end - loop_start).count();
+      std::cout << "本次循环耗时: " << duration << " 微秒" << std::endl;
    }
 
    return 0;
