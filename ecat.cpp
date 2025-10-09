@@ -20,11 +20,11 @@ typedef struct OSAL_PACKED
 {
    struct
    {
-      uint32 InputCounter[32];
+      uint32 InputCounter[48];
    } inputs;
    struct
    {
-      uint32 OutputCounter[32];
+      uint32 OutputCounter[48];
    } outputs;
    struct{
       uint8 email;
@@ -61,8 +61,11 @@ int main (){
    }
    verify_network_configuration(&ctx);
 
-   #define IOMAP_SIZE 257*4
+   #define IOMAP_SIZE (192*2 + 1)*4
    uint8_t IOmap[IOMAP_SIZE] = {};
+
+   memset(IOmap, 0, IOMAP_SIZE);
+
    int size = 0;
 
    std::cout<< int(ctx.overlappedMode) << std::endl;
@@ -77,6 +80,8 @@ int main (){
 
    if(size*4 > IOMAP_SIZE){
       printf("IOmap size bigger than buffer\n");
+      std::cout << "IOmap size: " << size * 4 << " bytes" << std::endl;
+      std::cout << "IOMAP_SIZE: " << IOMAP_SIZE << " bytes" << std::endl;
       ecx_close(&ctx);
       return -1;
    }
@@ -123,35 +128,70 @@ int main (){
    // 计算每次循环的时间
    // ...existing code...
 
+   uint32_t pre_send = 0;
+   uint64_t total_count = 0;
+   uint64_t error_count = 0;
+   const uint64_t report_interval = 1000;
+
    for (;;)
    {
-      auto loop_start = std::chrono::high_resolution_clock::now();
-
-      // 休眠1ms
-      // 随机数
       pd->inputs.InputCounter[0] =  rand() % 1000;
-      // osal_usleep(1000);
+      auto loop_start = std::chrono::high_resolution_clock::now();
 
       ecx_send_processdata_group(&ctx, 0);
       int wkc = ecx_receive_processdata_group(&ctx, 0, EC_TIMEOUTRET);
-      // if (wkc != expectedWKC)
-      // {
-      //    // 接收数据错误
-      //    printf("Processdata cycle failed: %d\n", wkc);
-      // }
-      // else{
-      std::cout << "--------------------------------" << std::endl;
-      std::cout<< "Processdata cycle succeeded: " << wkc << std::endl;
-      std::cout << "Outputs: " << pd->outputs.OutputCounter[0] << " | Inputs: " << pd->inputs.InputCounter[0] << std::endl;
-      std::cout << std::dec << std::endl;
-      for(int i=0; i<IOMAP_SIZE;i++){
-         std::cout << std::hex << int(*(IOmap + i)) << " ";
-      }
-      std::cout << std::dec << std::endl;
 
       auto loop_end = std::chrono::high_resolution_clock::now();
       auto duration = std::chrono::duration_cast<std::chrono::microseconds>(loop_end - loop_start).count();
-      std::cout << "本次循环耗时: " << duration << " 微秒" << std::endl;
+
+      bool error = false;
+      if(pd->outputs.OutputCounter[0] != pre_send){
+         std::cout << "Missed a cycle! Outputs: " << pd->outputs.OutputCounter[0] << " | Inputs: " << pd->inputs.InputCounter[0] << std::endl;
+         std::cout << "本次循环耗时: " << duration << " 微秒" << std::endl;
+         error = true;
+      }
+      if (wkc != expectedWKC)
+      {
+         // 接收数据错误
+         printf("Processdata cycle failed: %d\n", wkc);
+         std::cout << "本次循环耗时: " << duration << " 微秒" << std::endl;
+         error = true;
+      }
+
+      total_count++;
+      if(error) error_count++;
+
+      if(total_count % report_interval == 0){
+         double error_rate = (double)error_count / (double)total_count * 100.0;
+         std::cout << "已运行 " << total_count << " 次，错误 " << error_count << " 次，错误率 " << error_rate << "%" << std::endl;
+         std::cout << "本次循环耗时: " << duration << " 微秒" << std::endl;
+         // 防止超大数字溢出
+         if(total_count > 1000000000){
+            total_count = 0;
+            error_count = 0;
+            std::cout << "计数已重置，防止溢出" << std::endl;
+         }
+      }
+
+      // 输出全部 pd
+      // std::cout << "Inputs: ";
+      // for (int i = 0; i < 192; i++) {
+      //    std::cout << int(pd->inputs.InputCounter[i]) << " ";
+      // }
+      // std::cout << std::endl;
+      // std::cout << "Outputs: ";
+      // for (int i = 0; i < 192; i++) {
+      //    std::cout << int(pd->outputs.OutputCounter[i]) << " ";
+      // }
+      // std::cout << std::endl;
+      // std::cout<< "----------------------------" << std::endl;
+
+
+      pre_send = pd->inputs.InputCounter[0];
+
+      memset(IOmap, 0, IOMAP_SIZE);
+
+      osal_usleep(1000);
    }
 
    return 0;
